@@ -1,0 +1,517 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>THE TIDELOCK CABIN — turn the tide, float the key, open 3 locks in 1 room</title>
+<style>
+  html,body{margin:0;padding:0;background:#07131f;height:100%;overflow:hidden}
+  body{display:flex;align-items:center;justify-content:center;font-family:Georgia,serif}
+  canvas{display:block;width:1280px;height:480px;max-width:100vw;max-height:100vh;cursor:pointer;
+    box-shadow:0 18px 60px rgba(0,0,0,.65);background:#123}
+</style>
+</head>
+<body>
+<canvas id="c" width="1280" height="480" aria-label="The Tidelock Cabin escape room game"></canvas>
+<script>
+"use strict";
+// THE TIDELOCK CABIN: one room, one tide, three locks.
+// Lock 1: count what the room repeats (gulls, flames, book spines) -> drawer keypad.
+// Lock 2: fit the brass crank, raise the tide, the bottled iron key floats up.
+// Lock 3: read the cabinet logbook, set the three moon dials, open the door.
+const cv = document.getElementById("c");
+const g = cv.getContext("2d");
+const W = 1280, H = 480;
+const CODE = "324";            // 3 gulls, 2 flames, 4 spines
+const MOONS = [0, 1, 2];       // smiling crescent, full moon, sleeping crescent
+const MOON_NAMES = ["smiling crescent", "full moon", "sleeping crescent"];
+
+const S = {
+  tide: 0,              // 0 low, 1 high (animated toward tideTarget)
+  tideTarget: 0,
+  entered: "",
+  drawer: false,        // lock 1 open
+  crank: false,         // brass crank in inventory
+  crankFitted: false,
+  key: false,           // iron key in inventory
+  cabinet: false,       // lock 2 open, logbook read
+  dials: [1, 2, 0],
+  won: false,
+  msg: "Count what the room repeats. The drawer keypad is listening.",
+  shake: 0,
+  test: null,
+};
+
+function locksOpen() {
+  return (S.drawer ? 1 : 0) + (S.cabinet ? 1 : 0) + (S.won ? 1 : 0);
+}
+function say(text) { S.msg = text; }
+
+// ---------- drawing helpers ----------
+function rr(x, y, w, h, r) {
+  g.beginPath();
+  g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r);
+  g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r);
+  g.arcTo(x, y, x + w, y, r);
+  g.closePath();
+}
+function box(x, y, w, h, fill, stroke, r) {
+  rr(x, y, w, h, r || 6);
+  if (fill) { g.fillStyle = fill; g.fill(); }
+  if (stroke) { g.strokeStyle = stroke; g.lineWidth = 2; g.stroke(); }
+}
+function text(str, x, y, size, color, align, weight) {
+  g.fillStyle = color || "#f4e8c8";
+  g.font = (weight || "bold") + " " + size + "px Georgia, serif";
+  g.textAlign = align || "left";
+  g.textBaseline = "middle";
+  g.fillText(str, x, y);
+}
+function label(str, x, y) {
+  const w = g.measureText(str).width;
+  g.font = "bold 13px Georgia, serif";
+  const tw = g.measureText(str).width + 16;
+  box(x - tw / 2, y - 11, tw, 22, "rgba(6,24,38,.82)", "rgba(244,232,200,.55)", 11);
+  text(str, x, y + 1, 13, "#ffe9a8", "center");
+  return w;
+}
+function plank(x, y, w, h, base, dark) {
+  box(x, y, w, h, base, dark, 3);
+  g.strokeStyle = "rgba(0,0,0,.22)";
+  g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) {
+    g.beginPath(); g.moveTo(x + 4, y + (h / 4) * i); g.lineTo(x + w - 4, y + (h / 4) * i); g.stroke();
+  }
+}
+// ---------- the room ----------
+function drawRoom() {
+  // wall: deep teal boards with a warm lamp glow in the middle
+  const wall = g.createLinearGradient(0, 0, 0, H);
+  wall.addColorStop(0, "#17445c"); wall.addColorStop(0.62, "#0f3349"); wall.addColorStop(1, "#0a2638");
+  g.fillStyle = wall; g.fillRect(0, 0, W, H);
+  g.strokeStyle = "rgba(255,255,255,.055)"; g.lineWidth = 2;
+  for (let x = 64; x < W; x += 64) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 392); g.stroke(); }
+  const glow = g.createRadialGradient(640, 190, 40, 640, 190, 520);
+  glow.addColorStop(0, "rgba(255,196,92,.30)"); glow.addColorStop(1, "rgba(255,196,92,0)");
+  g.fillStyle = glow; g.fillRect(0, 0, W, 400);
+  // floor
+  plank(0, 392, W, 88, "#5a3d24", "#3c2815");
+  g.fillStyle = "rgba(0,0,0,.18)"; g.fillRect(0, 392, W, 5);
+
+  // title banner
+  box(318, 10, 644, 52, "rgba(5,22,34,.88)", "#d8a94e", 10);
+  text("THE TIDELOCK CABIN", 640, 30, 29, "#ffe9a8", "center");
+  text("turn the tide · float the key · open 3 locks in 1 room", 640, 52, 14, "#bfe3ef", "center", "normal");
+
+  drawWindow();
+  drawShelf();
+  drawDrawer();
+  drawWheel();
+  drawCabinet();
+  drawDoor();
+  drawWater();
+  drawBottle();
+  drawHud();
+}
+
+function drawWindow() {
+  // round porthole window, night sea, THREE gulls (clue digit one)
+  const x = 138, y = 132, r = 74;
+  g.beginPath(); g.arc(x, y, r + 9, 0, 7); g.fillStyle = "#8a6428"; g.fill();
+  g.beginPath(); g.arc(x, y, r, 0, 7);
+  const sky = g.createLinearGradient(0, y - r, 0, y + r);
+  sky.addColorStop(0, "#0b2a4a"); sky.addColorStop(0.66, "#17607e"); sky.addColorStop(1, "#1d86a3");
+  g.fillStyle = sky; g.fill();
+  g.save();
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
+  g.beginPath(); g.arc(x + 38, y - 38, 17, 0, 7); g.fillStyle = "#f7ecc4"; g.fill();
+  g.strokeStyle = "#ffffff"; g.lineWidth = 3; g.lineCap = "round";
+  const gulls = [[-42, -30], [-6, -48], [24, -14]];
+  for (const [gx, gy] of gulls) {
+    g.beginPath();
+    g.moveTo(x + gx - 13, y + gy); g.quadraticCurveTo(x + gx - 4, y + gy - 9, x + gx, y + gy);
+    g.quadraticCurveTo(x + gx + 4, y + gy - 9, x + gx + 13, y + gy);
+    g.stroke();
+  }
+  g.strokeStyle = "rgba(255,255,255,.65)"; g.lineWidth = 2;
+  for (let i = 0; i < 3; i++) {
+    g.beginPath();
+    for (let px = -r; px <= r; px += 8) {
+      const py = y + 34 + i * 15 + Math.sin((px + i * 22) / 16) * 3;
+      if (px === -r) g.moveTo(x + px, py); else g.lineTo(x + px, py);
+    }
+    g.stroke();
+  }
+  g.restore();
+  g.beginPath(); g.arc(x, y, r + 9, 0, 7); g.strokeStyle = "#5e431a"; g.lineWidth = 3; g.stroke();
+  label("3 GULLS", x, y + r + 26);
+}
+
+function drawShelf() {
+  // shelf: TWO candle flames (digit two) and FOUR book spines (digit three)
+  plank(300, 212, 218, 14, "#7a5327", "#4d3416");
+  const candle = (x) => {
+    box(x - 9, 174, 18, 38, "#f1e3bc", "#b49b62", 3);
+    g.beginPath(); g.ellipse(x, 162, 7, 13, 0, 0, 7); g.fillStyle = "#ffb13d"; g.fill();
+    g.beginPath(); g.ellipse(x, 166, 3.4, 7, 0, 0, 7); g.fillStyle = "#fff3b0"; g.fill();
+  };
+  candle(332); candle(372);
+  const spineColors = ["#b54434", "#2e7d6b", "#315f9e", "#c9932b"];
+  spineColors.forEach((col, i) => {
+    const x = 412 + i * 27;
+    box(x, 154, 23, 58, col, "rgba(0,0,0,.45)", 2);
+    g.fillStyle = "rgba(255,233,168,.85)"; g.fillRect(x + 3, 162, 17, 3); g.fillRect(x + 3, 198, 17, 3);
+  });
+  label("2 FLAMES", 352, 246);
+  label("4 SPINES", 464, 246);
+  // the painting that tells you to count
+  box(306, 72, 206, 68, "#f6ecd2", "#8a6428", 4);
+  text("count what", 409, 94, 21, "#274b5c", "center");
+  text("the room repeats", 409, 120, 21, "#274b5c", "center");
+}
+
+function drawDrawer() {
+  // desk with the keypad drawer (lock 1)
+  plank(292, 286, 246, 18, "#7a5327", "#4d3416");
+  plank(306, 304, 18, 92, "#5f3f1e", "#3c2815");
+  plank(506, 304, 18, 92, "#5f3f1e", "#3c2815");
+  const dx = 330, dy = 306, dw = 170, dh = S.drawer ? 34 : 58;
+  box(dx, dy, dw, dh, S.drawer ? "#2e7d6b" : "#8a5a2b", "#3c2815", 5);
+  if (S.drawer) {
+    text("DRAWER OPEN ✓", dx + dw / 2, dy + 17, 16, "#eafff4", "center");
+    if (!S.crank) drawCrank(dx + dw / 2, dy + 52, 1);
+  } else {
+    // keypad: display + 1..9,0 keys
+    box(dx + 12, dy + 7, 66, 44, "#10222e", "#d8a94e", 5);
+    text(S.entered.padEnd(3, "·"), dx + 45, dy + 30, 24, "#8ef2c8", "center");
+    for (let i = 0; i < 10; i++) {
+      const kx = dx + 88 + (i % 5) * 16, ky = dy + 8 + Math.floor(i / 5) * 23;
+      box(kx, ky, 14, 19, "#f4e8c8", "#8a6428", 3);
+      text(String((i + 1) % 10), kx + 7, ky + 10, 12, "#274b5c", "center");
+    }
+  }
+  label(S.drawer ? "LOCK 1 OPEN" : "LOCK 1 · KEYPAD", dx + dw / 2, dy + 82);
+}
+
+function drawCrank(x, y, scale) {
+  g.save(); g.translate(x, y); g.scale(scale, scale);
+  g.strokeStyle = "#e8b64c"; g.lineWidth = 7; g.lineCap = "round";
+  g.beginPath(); g.arc(0, 0, 15, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(0, 0); g.lineTo(24, -14); g.stroke();
+  g.fillStyle = "#8a4b21"; g.beginPath(); g.arc(28, -17, 7, 0, 7); g.fill();
+  g.restore();
+}
+function drawWheel() {
+  // the great tide wheel at the centre of the room
+  const x = 640, y = 252, r = 82;
+  g.save(); g.translate(x, y); g.rotate(S.tide * 2.4);
+  g.strokeStyle = "#a8742f"; g.lineWidth = 13;
+  g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke();
+  g.lineWidth = 9; g.strokeStyle = "#c9932b";
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    g.beginPath(); g.moveTo(0, 0); g.lineTo(Math.cos(a) * (r + 16), Math.sin(a) * (r + 16)); g.stroke();
+    g.beginPath(); g.arc(Math.cos(a) * (r + 20), Math.sin(a) * (r + 20), 8, 0, 7);
+    g.fillStyle = "#8a4b21"; g.fill();
+  }
+  g.restore();
+  g.beginPath(); g.arc(x, y, 24, 0, 7); g.fillStyle = "#5e431a"; g.fill();
+  g.beginPath(); g.arc(x, y, 15, 0, 7); g.fillStyle = S.crankFitted ? "#e8b64c" : "#22343f"; g.fill();
+  if (!S.crankFitted) text("?", x, y + 1, 17, "#f4e8c8", "center");
+  label(S.crankFitted ? (S.tideTarget ? "TIDE HIGH — click to drain" : "TIDE LOW — click to flood") : "TIDE WHEEL · needs a crank", x, y + r + 42);
+  // tide gauge
+  box(748, 168, 20, 168, "rgba(6,24,38,.8)", "#bfe3ef", 8);
+  const fillH = 12 + S.tide * 144;
+  box(752, 332 - fillH, 12, fillH, "#2fb9d8", null, 5);
+  text("TIDE", 758, 152, 13, "#bfe3ef", "center");
+}
+
+function waterY() { return 404 - S.tide * 118; }
+
+function drawWater() {
+  const y = waterY();
+  const grad = g.createLinearGradient(0, y, 0, H);
+  grad.addColorStop(0, "rgba(47,185,216,.52)"); grad.addColorStop(1, "rgba(10,80,120,.72)");
+  g.fillStyle = grad;
+  g.beginPath(); g.moveTo(0, H); g.lineTo(0, y);
+  for (let x = 0; x <= W; x += 16) g.lineTo(x, y + Math.sin(x / 46) * 4);
+  g.lineTo(W, H); g.closePath(); g.fill();
+  g.strokeStyle = "rgba(220,250,255,.85)"; g.lineWidth = 3;
+  g.beginPath();
+  for (let x = 0; x <= W; x += 16) {
+    const py = y + Math.sin(x / 46) * 4;
+    if (x === 0) g.moveTo(x, py); else g.lineTo(x, py);
+  }
+  g.stroke();
+}
+
+function drawBottle() {
+  if (S.key) return;
+  // the bottled iron key rides the waterline: sunk at low tide, in reach at high
+  const x = 838, y = waterY() - 6;
+  g.save(); g.translate(x, y); g.rotate(-0.32 + S.tide * 0.2);
+  box(-16, -46, 32, 66, "rgba(170,235,220,.42)", "#dffcf2", 12);
+  box(-7, -60, 14, 16, "rgba(170,235,220,.5)", "#dffcf2", 3);
+  box(-8, -66, 16, 8, "#b54434", "#7c2b1f", 2);
+  // iron key inside
+  g.strokeStyle = "#2b2f36"; g.lineWidth = 5; g.lineCap = "round";
+  g.beginPath(); g.arc(0, -22, 9, 0, 7); g.stroke();
+  g.beginPath(); g.moveTo(0, -13); g.lineTo(0, 12); g.stroke();
+  g.beginPath(); g.moveTo(0, 4); g.lineTo(9, 4); g.moveTo(0, 12); g.lineTo(9, 12); g.stroke();
+  g.restore();
+  if (S.tideTarget) label("IRON KEY — click!", x, y - 86);
+  else label("KEY IN A BOTTLE", x, y - 86);
+}
+
+function drawCabinet() {
+  // cabinet (lock 2): the iron key opens it, the logbook inside names the moons
+  const x = 884, y = 186, w = 128, h = 176;
+  plank(x, y, w, h, "#6d4a24", "#3c2815");
+  if (S.cabinet) {
+    box(x + 12, y + 12, w - 24, h - 24, "#17384a", "#d8a94e", 5);
+    // open logbook
+    box(x + 22, y + 34, w - 44, 74, "#f6ecd2", "#b49b62", 4);
+    g.strokeStyle = "#b49b62"; g.beginPath(); g.moveTo(x + w / 2, y + 36); g.lineTo(x + w / 2, y + 106); g.stroke();
+    text("LOGBOOK", x + w / 2, y + 24, 14, "#ffe9a8", "center");
+    drawMoon(x + 38, y + 62, 10, 0); drawMoon(x + 64, y + 62, 10, 1); drawMoon(x + 90, y + 62, 10, 2);
+    text("smile · full · sleep", x + w / 2, y + 94, 11, "#274b5c", "center");
+    text("CABINET OPEN ✓", x + w / 2, y + 132, 13, "#8ef2c8", "center");
+  } else {
+    box(x + 14, y + 14, w - 28, h - 28, "rgba(0,0,0,.16)", "#3c2815", 5);
+    g.beginPath(); g.arc(x + w / 2, y + 78, 21, 0, 7); g.fillStyle = "#2b2f36"; g.fill();
+    g.beginPath(); g.arc(x + w / 2, y + 72, 7, 0, 7); g.fillStyle = "#f4e8c8"; g.fill();
+    g.fillStyle = "#f4e8c8"; g.fillRect(x + w / 2 - 3, y + 74, 6, 15);
+    text("IRON LOCK", x + w / 2, y + 122, 15, "#f4e8c8", "center");
+  }
+  label(S.cabinet ? "LOCK 2 OPEN" : "LOCK 2 · CABINET", x + w / 2, y + h + 24);
+}
+
+function drawMoon(x, y, r, kind) {
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = "#f7ecc4"; g.fill();
+  g.strokeStyle = "#c9a94e"; g.lineWidth = 2; g.stroke();
+  if (kind === 1) return; // full
+  // crescent: bite out of one side; smile vs sleep = which side the bite takes
+  g.save();
+  g.beginPath(); g.arc(x, y, r, 0, 7); g.clip();
+  g.beginPath();
+  g.arc(x + (kind === 0 ? r * 0.62 : -r * 0.62), y - r * 0.18, r * 0.86, 0, 7);
+  g.fillStyle = "#17384a"; g.fill();
+  g.restore();
+}
+
+function drawDoor() {
+  // moon door (lock 3): three dials, then the handle
+  const x = 1064, y = 96, w = 168, h = 300;
+  if (S.won) {
+    const grad = g.createLinearGradient(x, y, x + w, y + h);
+    grad.addColorStop(0, "#ffe9a8"); grad.addColorStop(1, "#ffb13d");
+    box(x, y, w, h, grad, "#8a6428", 8);
+    text("☀", x + w / 2, y + 92, 64, "#fff7d6", "center");
+    text("YOU ESCAPED!", x + w / 2, y + 168, 21, "#6d3d0d", "center");
+    text("the tide lets you go", x + w / 2, y + 202, 16, "#6d3d0d", "center", "italic");
+    text("3 / 3 LOCKS", x + w / 2, y + 244, 20, "#6d3d0d", "center");
+  } else {
+    plank(x, y, w, h, "#315f6e", "#1c3d49");
+    box(x + 14, y + 14, w - 28, 118, "rgba(0,0,0,.18)", "#d8a94e", 6);
+    text("MOON DOOR", x + w / 2, y + 34, 19, "#ffe9a8", "center");
+    S.dials.forEach((d, i) => {
+      const dx = x + 38 + i * 46, dy = y + 86;
+      g.beginPath(); g.arc(dx, dy, 21, 0, 7); g.fillStyle = "#10222e"; g.fill();
+      g.strokeStyle = "#d8a94e"; g.lineWidth = 2; g.stroke();
+      drawMoon(dx, dy, 14, d);
+    });
+    text("click a dial to turn it", x + w / 2, y + 122, 12, "#bfe3ef", "center", "normal");
+    g.beginPath(); g.arc(x + w - 30, y + 196, 13, 0, 7); g.fillStyle = "#e8b64c"; g.fill();
+    g.strokeStyle = "#8a6428"; g.lineWidth = 2; g.stroke();
+    text("handle", x + w - 30, y + 224, 12, "#f4e8c8", "center", "normal");
+  }
+  label(S.won ? "LOCK 3 OPEN — FREE!" : "LOCK 3 · MOON DOOR", x + w / 2, y + h - 20);
+}
+
+function drawHud() {
+  // bottom bar: inventory, locks, message
+  box(0, 430, W, 50, "rgba(4,18,28,.94)", null, 0);
+  g.fillStyle = "#d8a94e"; g.fillRect(0, 430, W, 2);
+  text("INVENTORY", 18, 446, 12, "#bfe3ef", "left");
+  const items = [
+    ["brass crank", S.crank || S.crankFitted],
+    ["iron key", S.key],
+    ["logbook", S.cabinet],
+  ];
+  items.forEach(([name, have], i) => {
+    const x = 18 + i * 128;
+    box(x, 452, 118, 22, have ? "#1d5c46" : "rgba(255,255,255,.07)", have ? "#8ef2c8" : "rgba(255,255,255,.25)", 11);
+    text((have ? "✓ " : "· ") + name, x + 59, 464, 13, have ? "#eafff4" : "#7d97a5", "center");
+  });
+  text("LOCKS " + locksOpen() + " / 3", 430, 455, 20, "#ffe9a8", "left");
+  text(S.msg, 1262, 455, 16, "#f4e8c8", "right", "normal");
+  if (S.test) {
+    box(430, 66, 420, 34, S.test.ok ? "#1d5c46" : "#7c2b1f", "#f4e8c8", 8);
+    text(S.test.label, 640, 84, 17, "#ffffff", "center");
+  }
+}
+// ---------- play ----------
+function pressDigit(d) {
+  if (S.drawer || S.won) return;
+  S.entered = (S.entered + d).slice(-3);
+  if (S.entered.length === 3) {
+    if (S.entered === CODE) {
+      S.drawer = true;
+      say("Click! Drawer open — take the brass crank.");
+    } else {
+      S.shake = 8;
+      say("Wrong count. Gulls, flames, spines — count again.");
+      S.entered = "";
+    }
+  } else {
+    say("Keypad: " + S.entered.padEnd(3, "·") + "  (gulls · flames · spines)");
+  }
+}
+function takeCrank() {
+  if (!S.drawer || S.crank) return;
+  S.crank = true;
+  say("Brass crank taken. Click the tide wheel to fit it.");
+}
+function useWheel() {
+  if (S.won) return;
+  if (!S.crankFitted) {
+    if (S.crank) {
+      S.crankFitted = true;
+      say("Crank fitted! Click the wheel again — flood the room.");
+    } else {
+      say("The wheel has no crank. Something brass is missing.");
+    }
+    return;
+  }
+  S.tideTarget = S.tideTarget ? 0 : 1;
+  say(S.tideTarget
+    ? "The tide rushes in… the bottled key floats up!"
+    : "The tide drains away. The bottle sinks with it.");
+}
+function takeKey() {
+  if (S.key) return;
+  if (!S.tideTarget) { say("Too deep. Raise the tide and it will float to you."); return; }
+  S.key = true;
+  say("Iron key taken from the bottle. The cabinet awaits.");
+}
+function useCabinet() {
+  if (S.cabinet) { say("Logbook: smiling crescent, full moon, sleeping crescent."); return; }
+  if (!S.key) { say("Locked tight. It wants an iron key."); return; }
+  S.cabinet = true;
+  say("Cabinet open! Logbook: smile · full · sleep. Set the moon dials.");
+}
+function turnDial(i) {
+  if (S.won) return;
+  S.dials[i] = (S.dials[i] + 1) % 3;
+  say("Dial " + (i + 1) + ": " + MOON_NAMES[S.dials[i]] + ".");
+}
+function useHandle() {
+  if (S.won) return;
+  if (S.dials.every((d, i) => d === MOONS[i])) {
+    S.won = true;
+    S.tideTarget = 0;
+    say("Three locks open. Morning, salt air — you escaped!");
+  } else {
+    S.shake = 8;
+    say("The moons are wrong. The logbook knows the order.");
+  }
+}
+
+const ZONES = [
+  // [x, y, w, h, action] — checked top to bottom
+  [330, 306, 170, 70, () => (S.drawer ? takeCrank() : null)],
+  [548, 150, 190, 210, useWheel],
+  [800, 170, 80, 240, takeKey],
+  [884, 186, 128, 176, useCabinet],
+  [1082, 160, 42, 52, () => turnDial(0)],
+  [1128, 160, 42, 52, () => turnDial(1)],
+  [1174, 160, 42, 52, () => turnDial(2)],
+  [1184, 272, 60, 60, useHandle],
+];
+function keypadHit(x, y) {
+  if (S.drawer) return false;
+  for (let i = 0; i < 10; i++) {
+    const kx = 330 + 88 + (i % 5) * 16, ky = 306 + 8 + Math.floor(i / 5) * 23;
+    if (x >= kx && x <= kx + 14 && y >= ky && y <= ky + 19) {
+      pressDigit(String((i + 1) % 10));
+      return true;
+    }
+  }
+  return false;
+}
+cv.addEventListener("click", (ev) => {
+  const r = cv.getBoundingClientRect();
+  const x = (ev.clientX - r.left) * (W / r.width);
+  const y = (ev.clientY - r.top) * (H / r.height);
+  if (keypadHit(x, y)) return;
+  for (const [zx, zy, zw, zh, fn] of ZONES) {
+    if (x >= zx && x <= zx + zw && y >= zy && y <= zy + zh) { fn(); return; }
+  }
+});
+window.addEventListener("keydown", (ev) => {
+  if (/^[0-9]$/.test(ev.key)) pressDigit(ev.key);
+  else if (ev.key === "Backspace") { S.entered = S.entered.slice(0, -1); }
+  else if (ev.key === "t" || ev.key === "T") useWheel();
+  else if (ev.key === "r" || ev.key === "R") location.hash = "", location.reload();
+});
+
+// ---------- screenshot presets + self-test ----------
+function preset(name) {
+  if (name === "s2") {
+    S.drawer = true; S.crank = true;
+    say("Lock 1 open: 3 gulls · 2 flames · 4 spines = 324. Crank taken!");
+  } else if (name === "s3") {
+    S.drawer = true; S.crank = true; S.crankFitted = true;
+    S.tide = 1; S.tideTarget = 1;
+    say("High tide! The bottled iron key floats within reach.");
+  } else if (name === "s4") {
+    S.drawer = true; S.crank = true; S.crankFitted = true;
+    S.key = true; S.cabinet = true; S.dials = MOONS.slice(); S.won = true;
+    say("Three locks open. Morning, salt air — you escaped!");
+  }
+}
+function selfTest() {
+  const checks = [];
+  const ok = (name, cond) => checks.push([name, !!cond]);
+  pressDigit("9"); pressDigit("9"); pressDigit("9");
+  ok("wrong code rejected", !S.drawer);
+  pressDigit("3"); pressDigit("2"); pressDigit("4");
+  ok("324 opens drawer", S.drawer);
+  takeCrank(); ok("crank taken", S.crank);
+  useWheel(); ok("crank fitted", S.crankFitted);
+  takeKey(); ok("key unreachable at low tide", !S.key);
+  useWheel(); ok("tide rises", S.tideTarget === 1);
+  takeKey(); ok("key taken at high tide", S.key);
+  useCabinet(); ok("cabinet opens with key", S.cabinet);
+  useHandle(); ok("wrong moons stay locked", !S.won);
+  S.dials = MOONS.slice(); useHandle();
+  ok("right moons escape", S.won && locksOpen() === 3);
+  const passed = checks.filter((c) => c[1]).length;
+  S.test = {
+    ok: passed === checks.length,
+    label: "SELF-TEST " + passed + "/" + checks.length + (passed === checks.length ? " PASS ✓" : " FAIL"),
+  };
+  document.title = S.test.label;
+  window.__test = { passed, total: checks.length, checks };
+  return window.__test;
+}
+
+const params = new URLSearchParams(location.search);
+if (params.get("test") === "1") selfTest();
+else if (location.hash) preset(location.hash.slice(1));
+
+function frame() {
+  S.tide += (S.tideTarget - S.tide) * 0.045;
+  if (Math.abs(S.tideTarget - S.tide) < 0.002) S.tide = S.tideTarget;
+  g.save();
+  if (S.shake > 0) { g.translate((Math.random() - 0.5) * S.shake, 0); S.shake *= 0.82; if (S.shake < 0.4) S.shake = 0; }
+  drawRoom();
+  g.restore();
+  requestAnimationFrame(frame);
+}
+frame();
+</script>
+</body>
+</html>
